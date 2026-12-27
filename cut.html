@@ -1,0 +1,165 @@
+<!doctype html><html lang="ar" dir="rtl"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><link rel="manifest" href="manifest.json"><title>SMART CUT PRO</title>
+<script src="xlsx.full.min.js"></script>
+<style>
+:root{--bg:#dfe3e6;--p:#fff;--t:#17222b;--l:#9aa8b3;--h:#24485e;--a:#f2b705}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--t);font:14px Tahoma,Arial,sans-serif}
+header{background:var(--h);color:#fff;padding:8px 10px;font-weight:700}
+nav{position:sticky;top:0;z-index:5;display:flex;gap:4px;overflow-x:auto;background:#c5ced5;padding:6px;border-bottom:3px solid var(--a)}
+button,select,.bar input{font:inherit;min-height:40px;padding:0 12px;border:1px solid var(--l);background:var(--p);color:var(--t);white-space:nowrap}
+button.go{background:var(--a);font-weight:700}nav .go{order:-1;position:sticky;inset-inline-start:0;flex:none}label{white-space:nowrap}
+section{margin:8px;background:var(--p);border:1px solid var(--l)}h2{font-size:14px;margin:0;padding:8px;background:#eef1f3}
+.bar{display:flex;flex-wrap:wrap;gap:6px;padding:6px;align-items:center}
+.sc{overflow:auto;max-height:55vh}table{border-collapse:collapse;width:100%}
+th,td{border:1px solid var(--l);padding:0;text-align:center}th{position:sticky;top:0;background:var(--h);color:#fff;padding:7px;cursor:pointer;white-space:nowrap}
+td input,td select{width:100%;min-width:76px;border:0;min-height:40px;font:inherit;text-align:center;background:transparent}
+td.n{position:sticky;inset-inline-start:0;background:#eef1f3;min-width:56px}
+tr.bad td{background:#fde4e1}svg{width:100%;height:auto;max-height:80vh;background:#cdb58c;direction:ltr}.zoom{overflow:auto}
+dialog{max-width:94vw;width:420px}textarea{width:100%;height:140px;direction:ltr}footer{text-align:center;padding:12px}
+@media print{nav,.bar,.edit,dialog{display:none}.sc{max-height:none;overflow:visible}section{border:0}.sheet{break-inside:avoid}svg{print-color-adjust:exact;-webkit-print-color-adjust:exact}}
+</style></head><body>
+<header>SMART CUT PRO</header>
+<nav id="nav"></nav>
+<section class="edit"><div class="bar" id="set"></div></section>
+<section><h2>قائمة القطع CUTTING LIST</h2><div class="bar" id="cols"></div><div class="sc"><table id="parts"></table></div></section>
+<section><h2>المخزون STOCK</h2><div class="sc"><table id="stock"></table></div></section>
+<div id="out"></div><footer>Developer Engineer Ammar Yaseer</footer>
+<dialog id="dlg"><div id="msg"></div><div class="bar"><button id="ok" class="go">موافق</button><button id="no">إلغاء</button></div></dialog>
+<input type="file" id="file" accept=".xlsx,.xls,.csv,.json" hidden>
+<script id="engine">
+function optimize(parts,stock,o){
+ const num=v=>+String(v??'').trim()||0,key=r=>[r.material,r.thick].map(x=>String(x??'').trim().toLowerCase()).join('|');
+ const k=num(o.kerf),m=num(o.margin),items=[],sheets=[],unplaced=[];
+ parts.forEach((p,i)=>{for(let q=0;q<num(p.qty);q++)if(num(p.length)>0&&num(p.width)>0)items.push({n:i+1,l:num(p.length),w:num(p.width),g:p.grain,name:p.notes||'',key:key(p)})});
+ const orients=p=>p.g==='L'?[[p.l,p.w,0]]:p.g==='W'?[[p.w,p.l,1]]:o.rotate?[[p.l,p.w,0],[p.w,p.l,1]]:[[p.l,p.w,0]];
+ function place(sh,p,split){let b;
+  sh.free.forEach((f,i)=>orients(p).forEach(([a,c,r])=>{if(a<=f.w+1e-9&&c<=f.h+1e-9){const s=Math.min(f.w-a,f.h-c);if(!b||s<b.s)b={s,i,a,c,r,f}}}));
+  if(!b)return false;const{f,a,c}=b,rw=Math.max(0,f.w-a-k),rh=Math.max(0,f.h-c-k);
+  const horiz=split?rw<rh:f.w<f.h;
+  sh.free.splice(b.i,1,...[{x:f.x+a+k,y:f.y,w:rw,h:horiz?c:f.h},{x:f.x,y:f.y+c+k,w:horiz?f.w:a,h:rh}].filter(r=>r.w>0&&r.h>0));
+  sh.cuts.push({...p,x:f.x,y:f.y,w:a,h:c,rot:b.r});return true}
+ const sorts=[p=>p.l*p.w,p=>Math.max(p.l,p.w),p=>p.l,p=>p.w];
+ for(const g of new Set(items.map(p=>p.key))){let best;
+  for(const s of sorts)for(const split of[0,1])for(const big of[0,1]){
+   const left=items.filter(p=>p.key===g).sort((a,b)=>s(b)-s(a)),used=[],bad=[];
+   const avail=stock.map((r,i)=>({r,i,L:num(r.length),W:num(r.width),q:o.unlimited?1e9:num(r.qty)})).filter(a=>key(a.r)===g&&a.L>2*m&&a.W>2*m).sort((a,b)=>(a.L*a.W-b.L*b.W)*(big?-1:1));
+   for(const p of left){if(used.some(sh=>place(sh,p,split)))continue;let ok=false;
+    for(const a of avail){if(a.q<1)continue;const sh={i:a.i,L:a.L,W:a.W,key:g,row:a.r,cuts:[],free:[{x:m,y:m,w:a.L-2*m,h:a.W-2*m}]};
+     if(place(sh,p,split)){used.push(sh);a.q--;ok=true;break}}
+    if(!ok)bad.push(p)}
+   const area=used.reduce((t,x)=>t+x.L*x.W,0),lost=bad.reduce((t,p)=>t+p.l*p.w,0);
+   const sc=o.goal==='count'?[bad.length,lost,used.length,area]:[bad.length,lost,area,used.length];
+   const d=best?sc.findIndex((v,i)=>v!==best.sc[i]):0;
+   if(!best||(d>=0&&sc[d]<best.sc[d]))best={sc,used,bad}}
+  sheets.push(...best.used);unplaced.push(...best.bad)}
+ return{sheets,unplaced}}
+</script>
+<script>
+const $=s=>document.querySelector(s),KEY='scp1';
+const base={parts:[['length','الطول'],['width','العرض'],['qty','الكمية'],['material','المادة'],['thick','السماكة'],['grain','العروق'],['notes','ملاحظات / الاسم']],
+stock:[['length','الطول'],['width','العرض'],['qty','الكمية'],['material','المادة'],['color','اللون'],['thick','السماكة'],['price','السعر'],['notes','ملاحظات']]};
+const fresh=()=>({parts:[{}],stock:[{}],custom:[],hidden:[],set:{unit:'mm',kerf:'',margin:'',rotate:true,unlimited:false,goal:'waste',names:true,dims:true,zoom:100}});
+let S=fresh();const rows=a=>Array.isArray(a)&&a.every(x=>x&&typeof x==='object'&&!Array.isArray(x));
+const sane=j=>j&&rows(j.parts)&&rows(j.stock)?{...fresh(),...j,set:{...fresh().set,...j.set},custom:Array.isArray(j.custom)?j.custom:[],hidden:Array.isArray(j.hidden)?j.hidden:[]}:null;
+let raw=null;try{raw=localStorage.getItem(KEY);if(raw){const j=sane(JSON.parse(raw));if(!j)throw 0;S=j}}catch(e){try{localStorage.setItem(KEY+'_corrupt',raw)}catch(x){}setTimeout(()=>ask('تعذرت قراءة البيانات المحفوظة. حُفظت نسخة منها، استعد نسختك الاحتياطية.'))}
+let hist=[JSON.stringify(S)],at=0,res=null,sel={parts:new Set,stock:new Set},q='';
+const esc=v=>String(v??'').replace(/[&<>"]/g,c=>'&#'+c.charCodeAt(0)+';');
+const colsOf=t=>t==='parts'?base.parts.concat(S.custom.map(c=>[c,c])):base.stock;
+const isNum=c=>['length','width','qty','thick','price'].includes(c);
+const invalid=(c,v)=>v!==''&&v!=null&&isNum(c)&&(!(+v>=0)||(c==='qty'&&!Number.isInteger(+v)));
+function store(){try{localStorage.setItem(KEY,JSON.stringify(S));if(S.name){const p=JSON.parse(localStorage.getItem('scp_projects'))||{};p[S.name]=S;localStorage.setItem('scp_projects',JSON.stringify(p))}}catch(e){ask('تحذير: لم يُحفظ التعديل. خذ نسخة احتياطية الآن.')}}
+addEventListener('storage',e=>{if(e.key===KEY&&e.newValue){S=sane(JSON.parse(e.newValue))||S;hist=[e.newValue];at=0;res=null;sel.parts.clear();sel.stock.clear();$('#out').innerHTML='';draw();ask('حُدّثت البيانات من نافذة أخرى.')}});
+function save(){hist=hist.slice(0,at+1);hist.push(JSON.stringify(S));if(hist.length>60)hist.shift();at=hist.length-1;res=null;$('#out').innerHTML='';store()}
+function go(d){if(!hist[at+d])return;at+=d;sel.parts.clear();sel.stock.clear();S=JSON.parse(hist[at]);res=null;$('#out').innerHTML='';store();draw()}
+function ask(html,fn){$('#msg').innerHTML=html;$('#dlg').showModal();$('#ok').onclick=()=>{$('#dlg').close();fn&&fn()};$('#no').onclick=()=>$('#dlg').close()}
+function table(t){const cs=colsOf(t).filter(c=>!S.hidden.includes(t+c[0]));
+ $('#'+t).innerHTML=`<tr><th><input type="checkbox" data-all="${t}" aria-label="تحديد الكل"> #</th>${cs.map(c=>`<th data-sort="${t}|${esc(c[0])}">${esc(c[1])}</th>`).join('')}</tr>`+
+ S[t].map((r,i)=>(q&&!Object.values(r).join(' ').toLowerCase().includes(q))?'':`<tr class="${cs.some(c=>invalid(c[0],r[c[0]]))?'bad':''}"><td class="n"><input type="checkbox" style="min-width:0;width:20px" data-sel="${t}|${i}" ${sel[t].has(i)?'checked':''}> ${i+1}</td>${cs.map(([c])=>`<td>${c==='grain'?`<select data-c="${t}|${i}|grain">${[['','حر'],['L','مع الطول'],['W','مع العرض']].map(([v,n])=>`<option value="${v}" ${r.grain===v?'selected':''}>${n}</option>`).join('')}</select>`:`<input data-c="${t}|${i}|${esc(c)}" value="${esc(r[c])}" ${isNum(c)?'inputmode="decimal"':''}>`}</td>`).join('')}</tr>`).join('')}
+function draw(){table('parts');table('stock');const s=S.set;
+ $('#cols').innerHTML=colsOf('parts').map(([c,n])=>`<label><input type="checkbox" data-hide="${esc('parts'+c)}" ${S.hidden.includes('parts'+c)?'':'checked'}> ${esc(n)}</label>`).join('')+'<button data-a="col">+ عمود</button>';
+ const inp=(k,n)=>`<label>${n} <input data-s="${k}" value="${esc(s[k])}" inputmode="decimal" size="4"></label>`,chk=(k,n)=>`<label><input type="checkbox" data-s="${k}" ${s[k]?'checked':''}> ${n}</label>`,opt=(k,o)=>`<select data-s="${k}">${o.map(([v,n])=>`<option value="${v}" ${s[k]===v?'selected':''}>${n}</option>`).join('')}</select>`;
+ $('#set').innerHTML=opt('unit',[['mm','ملم'],['cm','سم'],['in','إنش']])+inp('kerf','الشفرة')+inp('margin','هامش الحافة')+inp('minOff','أصغر بقية')+opt('paper',[['A4 portrait','A4 طولي'],['A4 landscape','A4 عرضي'],['A3 portrait','A3 طولي'],['A3 landscape','A3 عرضي']])+opt('goal',[['waste','أقل هدر'],['count','أقل ألواح']])+chk('rotate','تدوير')+chk('unlimited','تجاهل كمية المخزون')+chk('names','الأسماء')+chk('dims','القياسات')}
+const acts={'parts+':['+ قطعة',()=>{S.parts.push({});save()}],'stock+':['+ لوح',()=>{S.stock.push({});save()}],
+del:['حذف',()=>{const n=sel.parts.size+sel.stock.size;if(!n)return ask('حدد صفاً أولاً.');ask(`حذف ${n} صف؟`,()=>{for(const t in sel){S[t]=S[t].filter((r,i)=>!sel[t].has(i));sel[t].clear()}save();draw()})}],
+dup:['نسخ الصف',()=>{if(!sel.parts.size&&!sel.stock.size)return ask('حدد صفاً أولاً.');for(const t in sel){sel[t].forEach(i=>S[t].push({...S[t][i]}));sel[t].clear()}save()}],
+run:['تحسين التقطيع',()=>{const bad=['parts','stock'].some(t=>S[t].some(r=>colsOf(t).some(c=>invalid(c[0],r[c[0]]))));const half=S.parts.findIndex(r=>Object.values(r).some(Boolean)&&!(+r.length>0&&+r.width>0&&+r.qty>0));if(half>=0)return ask(`القطعة ${half+1} ناقصة: أدخل الطول والعرض والكمية.`);if(S.parts.reduce((t,r)=>t+ +(r.qty||0),0)>3000)return ask('الحد 3000 قطعة في المرة الواحدة.');if(bad||invalid('length',S.set.kerf)||invalid('length',S.set.margin))return ask('صحّح القيم غير الصالحة أولاً.');res=optimize(S.parts,S.stock,S.set);if(!res.sheets.length&&!res.unplaced.length)return ask('أدخل طول وعرض وكمية القطع.');show();$('#out').scrollIntoView()}],
+undo:['تراجع',()=>go(-1)],redo:['إعادة',()=>go(1)],
+imp:['استيراد',()=>ask('استيراد إلى:<br><select id="to"><option value="parts">القطع</option><option value="stock">المخزون</option></select><p>الصق من Excel، أو اتركه فارغاً لاختيار ملف. الصف الأول عناوين الأعمدة.</p><textarea id="paste"></textarea>',()=>{const to=$('#to').value,txt=$('#paste').value.trim();if(txt)preview(to,txt.split(/\r?\n/).map(l=>l.split('\t')));else{$('#file').dataset.to=to;$('#file').click()}})],
+xls:['تصدير Excel',()=>{if(!window.XLSX)return ask('يلزم الإنترنت لتحميل مكتبة Excel.');const wb=XLSX.utils.book_new(),add=(n,a)=>XLSX.utils.book_append_sheet(wb,XLSX.utils.aoa_to_sheet(a),n);for(const t of['parts','stock'])add(t,[colsOf(t).map(c=>c[1]),...S[t].map(r=>colsOf(t).map(([c])=>isNum(c)&&r[c]?+r[c]:r[c]??''))]);if(res)add('results',[['sheet','part','x','y','length','width'],...res.sheets.flatMap((s,i)=>s.cuts.map(c=>[i+1,c.n,c.x,c.y,c.w,c.h]))]);XLSX.writeFile(wb,'smart-cut.xlsx')}],
+bak:['نسخة احتياطية',()=>{const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([JSON.stringify(S)],{type:'application/json'}));a.download='smart-cut.json';a.click()}],
+res:['استعادة',()=>{$('#file').dataset.to='json';$('#file').click()}],
+print:['طباعة / PDF',()=>{let s=$('#pg')||document.head.appendChild(Object.assign(document.createElement('style'),{id:'pg'}));s.textContent=`@page{size:${S.set.paper||'A4 portrait'}}`;print()}],
+new:['مشروع جديد',()=>ask('مسح القطع وبدء مشروع جديد؟ يبقى المخزون.',()=>{S={...fresh(),stock:S.stock,set:S.set,custom:S.custom};sel.parts.clear();save();draw()})],
+col:[null,()=>ask(`<p>عمود مخصص <select id="co"><option value="">جديد</option>${S.custom.map(c=>`<option>${esc(c)}</option>`).join('')}</select></p><p>الاسم <input id="cn"></p><p>للتعديل اختر العمود. اترك الاسم فارغاً لحذفه.</p>`,()=>{const o=$('#co').value,n=$('#cn').value.trim();if(n&&(n.includes('|')||colsOf('parts').some(c=>c[0]===n||c[1]===n)))return ask('الاسم مكرر أو غير صالح.');if(o){S.custom=S.custom.flatMap(c=>c===o?(n?[n]:[]):[c]);S.parts.forEach(p=>{if(n)p[n]=p[o];delete p[o]})}else if(n)S.custom.push(n);save();draw()})]};
+$('#nav').innerHTML=Object.entries(acts).filter(a=>a[1][0]).map(([k,[n]])=>`<button data-a="${k}" class="${k==='run'?'go':''}">${n}</button>`).join('')+'<span class="bar"><input id="q" placeholder="بحث"></span>';
+function preview(to,rows){const cs=colsOf(to),head=(rows[0]||[]).map(h=>String(h).trim().toLowerCase());
+ const map=head.map(h=>(cs.find(c=>c[0].toLowerCase()===h||c[1].toLowerCase()===h)||[])[0]);
+ if(!map.includes('length')||!map.includes('width'))return ask('لم أجد عمودي الطول والعرض (أو length وwidth) في الصف الأول.');
+ const data=rows.slice(1).filter(r=>r.some(v=>String(v??'').trim())).map(r=>Object.fromEntries(map.map((c,i)=>[c,String(r[i]??'').trim()]).filter(x=>x[0])));
+ const good=data.filter(r=>+r.length>0&&+r.width>0&&+r.qty>0&&!cs.some(c=>invalid(c[0],r[c[0]])));
+ ask(`صالح: ${good.length}، مرفوض: ${data.length-good.length}<br>${good.slice(0,5).map(r=>esc(Object.values(r).join(' | '))).join('<br>')}`,()=>{S[to]=S[to].filter(r=>Object.values(r).some(Boolean)).concat(good);save();draw()})}
+function show(){const{sheets,unplaced}=res,u=S.set.unit,a=sheets.reduce((t,s)=>t+s.L*s.W,0),p=sheets.reduce((t,s)=>t+s.cuts.reduce((x,c)=>x+c.w*c.h,0),0);
+ const div={mm:1e6,cm:1e4,in:1550.0031}[u],f=v=>(v/div).toFixed(3)+' م²',priced=sheets.every(s=>+s.row.price>0),cost=sheets.reduce((t,s)=>t+ +(s.row.price||0),0);
+ const ok=x=>Math.min(x.w,x.h)>=(+S.set.minOff||0),reuse=sheets.reduce((t,s)=>t+s.free.filter(ok).reduce((n,x)=>n+x.w*x.h,0),0);const left=S.stock.reduce((t,r)=>t+ +(r.qty||0),0)-sheets.length;
+ $('#out').innerHTML=`<section><h2>التقرير</h2><div class="bar">الألواح: ${sheets.length}، القطع الموزعة: ${sheets.reduce((t,s)=>t+s.cuts.length,0)}، غير الموزعة: ${unplaced.length}<br>مساحة الخام ${f(a)}، القطع ${f(p)}، الهدر مع الشفرة والحواف ${f(a-p)} (${a?((a-p)/a*100).toFixed(1):0}%)<br>منها بقايا صالحة ${f(reuse)}<br>التكلفة: ${sheets.length&&priced?cost:'أسعار ناقصة'}${S.set.unlimited?'':`، المتبقي في المخزون: ${left}`}</div>
+ ${unplaced.length?`<div class="bar">لم توزع القطع رقم: ${[...new Set(unplaced.map(x=>x.n))].join('، ')}. تحقق من المقاس والمادة والسماكة والعروق والكمية.</div>`:''}
+ <div class="bar">${S.set.unlimited?'':'<button data-a2="commit">اعتماد الخطة وخصم المخزون وحفظ البقايا</button>'}<button data-a2="in">تكبير</button><button data-a2="out">تصغير</button></div></section>`+
+ sheets.map((s,i)=>{const fs=Math.max(s.L,s.W)/55;return`<section class="sheet"><h2>لوح ${i+1}: ${s.L} × ${s.W} ${u} ${esc(s.row.material)} ${esc(s.row.thick)} ${esc(s.row.color)}</h2><div class="zoom"><svg style="width:${S.set.zoom}%" viewBox="0 0 ${s.L} ${s.W}">`+
+ s.free.filter(ok).map(r=>`<rect x="${r.x}" y="${r.y}" width="${r.w}" height="${r.h}" fill="#8d9aa3" opacity=".55"/>`).join('')+
+ s.cuts.map(c=>`<g><link rel="manifest" href="manifest.json"><title>قطعة ${c.n}: ${c.w} × ${c.h} ${esc(c.name)}</title><rect x="${c.x}" y="${c.y}" width="${c.w}" height="${c.h}" fill="#f6e7c4" stroke="#24485e" vector-effect="non-scaling-stroke"/><text x="${c.x+c.w/2}" y="${c.y+c.h/2}" font-size="${Math.min(fs,c.h/3,c.w/6)}" text-anchor="middle">#${c.n}${c.g?(c.g==='L'||c.g==='W'?' ↔':''):''}${S.set.names?' '+esc(c.name):''}${S.set.dims?`<tspan x="${c.x+c.w/2}" dy="1.2em">${c.w} × ${c.h}</tspan>`:''}</text></g>`).join('')+'</svg></div></section>'}).join('')}
+document.onclick=e=>{const d=e.target.dataset;
+ if(d.a){acts[d.a][1]();draw()}
+ if(d.sort){const[t,c]=d.sort.split('|'),dir=S.dir=-(S.dir||-1);S[t].sort((a,b)=>String(a[c]??'').localeCompare(String(b[c]??''),'ar',{numeric:true})*dir);sel[t].clear();save();draw()}
+ if(d.a2==='in'||d.a2==='out'){S.set.zoom=Math.min(400,Math.max(100,S.set.zoom+(d.a2==='in'?50:-50)));store();show()}
+ if(d.a2==='commit')ask('خصم الألواح المستخدمة وإضافة البقايا كقطع مخزون مستقلة؟',()=>{const off=[];res.sheets.forEach(s=>{s.row.qty=String(+s.row.qty-1);s.free.filter(x=>Math.min(x.w,x.h)>=(+S.set.minOff||0)).forEach(r=>off.push({...s.row,length:String(+r.w.toFixed(2)),width:String(+r.h.toFixed(2)),qty:'1',price:'',notes:'بقية'}))});S.stock.push(...off);sel.stock.clear();save();draw()})};
+document.onchange=e=>{const x=e.target,d=x.dataset,v=x.type==='checkbox'?x.checked:x.value;
+ if(d.c){const[t,i,c]=d.c.split('|');S[t][i][c]=x.value=isNum(c)?clean(c,v):v;save();x.closest('tr').className=colsOf(t).some(k=>invalid(k[0],S[t][i][k[0]]))?'bad':''}
+ else if(d.s){S.set[d.s]=['kerf','margin','minOff'].includes(d.s)?clean('length',v):v;if(d.s==='names'||d.s==='dims'){store();res&&show()}else save()}
+ else if(d.sel){const[t,i]=d.sel.split('|');v?sel[t].add(+i):sel[t].delete(+i)}
+ else if(d.all){sel[d.all]=new Set(v?S[d.all].map((r,i)=>i).filter(i=>!q||Object.values(S[d.all][i]).join(' ').toLowerCase().includes(q)):[]);table(d.all)}
+ else if(d.hide){S.hidden=v?S.hidden.filter(h=>h!==d.hide):[...S.hidden,d.hide];save();table('parts')}};
+document.addEventListener('paste',e=>{const d=e.target.dataset?.c,txt=e.clipboardData.getData('text').replace(/\r?\n$/,'');if(!d||!/[\t\n]/.test(txt))return;e.preventDefault();const[t,i,c]=d.split('|'),cs=colsOf(t).map(x=>x[0]).filter(x=>!S.hidden.includes(t+x)),at0=cs.indexOf(c);
+txt.split(/\r?\n/).forEach((line,y)=>{const row=S[t][+i+y]||(S[t][+i+y]={});line.split('\t').forEach((v,x)=>{const k=cs[at0+x];if(k)row[k]=clean(k,v)})});save();draw()});
+$('#q').oninput=e=>{q=e.target.value.toLowerCase();table('parts');table('stock')};
+$('#file').onchange=async e=>{const f=e.target.files[0],to=e.target.dataset.to;if(!f)return;try{
+ if(to==='json'){const j=JSON.parse(await f.text());if(!Array.isArray(j.parts)||!Array.isArray(j.stock))throw 0;ask('استبدال البيانات الحالية بالنسخة؟',()=>{S={...fresh(),...j};save();draw()})}
+ else{const wb=/csv$/i.test(f.name)?XLSX.read(decode(await f.arrayBuffer()),{type:'string'}):XLSX.read(await f.arrayBuffer());preview(to,XLSX.utils.sheet_to_json(wb.Sheets[wb.SheetNames[0]],{header:1}))}}catch(err){ask('تعذر قراءة الملف.')}e.target.value=''};
+draw();
+</script><style>dialog{width:640px;max-height:90vh;overflow:auto}fieldset{margin:6px 0;border:1px solid var(--l)}fieldset label{display:inline-block;margin:3px}.labels{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:6px;padding:8px}.labels div{border:1px dashed #000;padding:6px;text-align:center;break-inside:avoid}@media print{body.lab section{display:none}body.lab #out section.lbl{display:block}}</style>
+<script>
+const norm=s=>String(s??'').toLowerCase().replace(/\(.*?\)/g,'').replace(/[\u064B-\u0652]/g,'').replace(/[أإآ]/g,'ا').replace(/ة/g,'ه').replace(/[^a-z0-9\u0621-\u064A]/g,'');
+const alias={length:'length l len الطول طول',width:'width w العرض عرض',qty:'qty quantity count pcs الكميه كميه العدد عدد',material:'material الماده ماده الخامه خامه النوع',thick:'thick thickness t السماكه سماكه السمك سمك',grain:'grain graindirection العروق عروق النقش اتجاهالعروق',notes:'notes note name description الاسم اسم ملاحظات ملاحظه ملاحظاتالاسم اسمالقطعه الوصف',color:'color colour اللون لون',price:'price cost السعر سعر'};
+function field(t,h){const n=norm(h);if(!n)return'';const cs=colsOf(t);const c=cs.find(c=>norm(c[0])===n||norm(c[1])===n)||cs.find(c=>(alias[c[0]]||'').split(' ').map(norm).includes(n));return c?c[0]:''}
+function clean(c,v){let s=String(v??'').trim();
+ if(isNum(c)){s=s.replace(/[٠-٩]/g,d=>'٠١٢٣٤٥٦٧٨٩'.indexOf(d)).replace('٫','.').replace(/\s/g,'');s=/^\d{1,3}(,\d{3})+(\.\d+)?$/.test(s)?s.replace(/,/g,''):s.replace(',','.')}
+ if(c==='grain'){const n=norm(s);s=['','حر','بدون','none'].includes(n)?'':['l','length','طولي','طول','معالطول'].map(norm).includes(n)?'L':['w','width','عرضي','عرض','معالعرض'].map(norm).includes(n)?'W':'?'}
+ return s}
+function headerRow(rows){let best=0,score=0;rows.slice(0,20).forEach((r,i)=>{const s=Math.max(...['parts','stock'].map(t=>new Set(r.map(h=>field(t,h)).filter(Boolean)).size));if(s>score){score=s;best=i}});return{i:best,score}}
+function detect(name,head){const n=norm(name);if(/result|report|نتايج|تقرير/.test(n))return'';if(/stock|مخزون|الواح/.test(n))return'stock';if(/part|cut|قطع/.test(n))return'parts';return head.some(h=>['price','color'].includes(field('stock',h)))?'stock':'parts'}
+function convert(sh){const t=sh.to,good=[],bad=[];sh.rows.slice(sh.h+1).forEach((r,i)=>{if(!r.some(v=>String(v??'').trim()))return;const o={};sh.map.forEach((c,j)=>{if(c)o[c]=clean(c,r[j])});
+ const why=['length','width','qty'].filter(c=>!(+o[c]>0||(t==='stock'&&c==='qty'&&o[c]==='0'))||invalid(c,o[c])).concat(Object.keys(o).filter(c=>(c==='grain'&&o[c]==='?')||(['thick','price'].includes(c)&&invalid(c,o[c]))));
+ why.length?bad.push(`${sh.name}، سطر ${sh.h+i+2}: ${[...new Set(why)].map(c=>colsOf(t).find(x=>x[0]===c)[1]).join('، ')}`):good.push(o)});return{good,bad}}
+function wizard(list,fallback){const sheets=list.map(s=>{const{i,score}=headerRow(s.rows),head=s.rows[i]||[],to=score>=2?(fallback||detect(s.name,head)):'';return{...s,h:i,head,to,map:head.map(h=>field(to||'parts',h))}}).filter(s=>s.rows.length);
+ if(!sheets.length)return ask('الملف فارغ.');
+ const render=()=>{$('#msg').innerHTML=sheets.map((s,k)=>{const r=s.to?convert(s):null;return`<fieldset><legend>${esc(s.name)}</legend><select data-w="${k}">${[['','تجاهل'],['parts','قطع'],['stock','مخزون']].map(([v,n])=>`<option value="${v}" ${s.to===v?'selected':''}>${n}</option>`).join('')}</select>${r?'<br>'+s.head.map((h,j)=>`<label>${esc(h)} ← <select data-w="${k}" data-j="${j}"><option value="">تجاهل</option>${colsOf(s.to).map(c=>`<option value="${esc(c[0])}" ${s.map[j]===c[0]?'selected':''}>${esc(c[1])}</option>`).join('')}</select></label>`).join('')+`<p>صالح: ${r.good.length}، مرفوض: ${r.bad.length}</p>${r.bad.slice(0,8).map(esc).join('<br>')}`:''}</fieldset>`}).join('')+'<label><input type="checkbox" id="rep"> استبدال البيانات الحالية (بدل الإضافة)</label>';
+  $('#msg').querySelectorAll('[data-w]').forEach(e=>e.onchange=ev=>{ev.stopPropagation();const s=sheets[e.dataset.w],keep=$('#rep').checked;if(e.dataset.j==null){s.to=e.value;s.map=s.head.map(h=>field(s.to||'parts',h))}else s.map[e.dataset.j]=e.value;render();$('#rep').checked=keep})};
+ render();ask($('#msg').innerHTML,()=>{});render();
+ $('#ok').onclick=()=>{const rep=$('#rep').checked,add={parts:[],stock:[]};sheets.forEach(s=>{if(s.to)add[s.to].push(...convert(s).good)});$('#dlg').close();
+  for(const t in add)if(add[t].length){S[t]=(rep?[]:S[t].filter(r=>Object.values(r).some(Boolean))).concat(add[t]);sel[t].clear()}save();draw()}}
+preview=(to,rows)=>wizard([{name:to==='stock'?'stock':'parts',rows}],to);
+const decode=b=>{try{return new TextDecoder('utf-8',{fatal:true}).decode(b)}catch(e){return new TextDecoder('windows-1256').decode(b)}};
+const oldFile=$('#file').onchange;
+$('#file').onchange=async e=>{const el=e.target,f=el.files[0];if(!f)return;if(el.dataset.to==='json')return oldFile(e);
+ try{const wb=/csv$/i.test(f.name)?XLSX.read(decode(await f.arrayBuffer()),{type:'string'}):XLSX.read(await f.arrayBuffer());wizard(wb.SheetNames.map(n=>({name:n,rows:XLSX.utils.sheet_to_json(wb.Sheets[n],{header:1,defval:''})})))}catch(err){ask('تعذر قراءة الملف: تأكد من الإنترنت ومن سلامة الملف.')}el.value=''};
+const PK='scp_projects',projects=()=>{try{return JSON.parse(localStorage.getItem(PK))||{}}catch(e){return{}}};
+const putP=p=>{try{localStorage.setItem(PK,JSON.stringify(p));return true}catch(e){ask('تعذر الحفظ في هذا المتصفح.')}};
+acts.tpl=['قالب Excel',()=>{if(!window.XLSX)return ask('يلزم الإنترنت.');const wb=XLSX.utils.book_new();for(const t of['parts','stock'])XLSX.utils.book_append_sheet(wb,XLSX.utils.aoa_to_sheet([colsOf(t).map(c=>c[1])]),t);XLSX.writeFile(wb,'smart-cut-template.xlsx')}];
+acts.proj=['المشاريع',()=>{const p=projects();ask(`<p>اسم المشروع <input id="pn" value="${esc(S.name)}"></p><p>أو افتح محفوظاً <select id="po"><option value="">—</option>${Object.keys(p).map(n=>`<option>${esc(n)}</option>`).join('')}</select></p><label><input type="checkbox" id="pd"> حذف المشروع المختار</label><p>موافق: يفتح أو يحذف المختار، وإلا يحفظ الحالي بالاسم.</p>`,()=>{const o=$('#po').value,n=$('#pn').value.trim(),all=projects();
+ if(o&&$('#pd').checked){delete all[o];if(putP(all)&&S.name===o){S.name='';save()}}else if(o){S={...fresh(),...all[o],stock:S.stock};sel.parts.clear();sel.stock.clear();save();draw()}else if(n){S.name=n;all[n]=S;if(putP(all))save()}})}];
+acts.lbl=['ملصقات',()=>{if(!res||!res.sheets.length)return ask('نفّذ تحسين التقطيع أولاً.');show();$('#out').insertAdjacentHTML('afterbegin',`<section class="lbl"><h2>ملصقات القطع</h2><div class="labels">${res.sheets.flatMap((s,i)=>s.cuts.map(c=>`<div><b>#${c.n} ${esc(c.name)}</b><br>${esc(S.parts[c.n-1].length)} × ${esc(S.parts[c.n-1].width)} ${S.set.unit}<br>${esc(s.row.material)} ${esc(s.row.thick)}<br>لوح ${i+1}</div>`)).join('')}</div></section>`);document.body.classList.add('lab');$('#out').scrollIntoView()}];
+addEventListener('afterprint',()=>document.body.classList.remove('lab'));
+acts.png=['صور PNG',()=>{const v=document.querySelectorAll('#out svg');if(!v.length)return ask('نفّذ تحسين التقطيع أولاً.');v.forEach((s,i)=>{const c=s.cloneNode(true),{width:w,height:h}=s.viewBox.baseVal,W=2400,H=Math.round(W*h/w);c.setAttribute('xmlns','http://www.w3.org/2000/svg');c.setAttribute('width',W);c.setAttribute('height',H);c.style.cssText='background:#cdb58c';
+ const img=new Image;img.onload=()=>{const cv=document.createElement('canvas');cv.width=W;cv.height=H;const x=cv.getContext('2d');x.fillStyle='#cdb58c';x.fillRect(0,0,W,H);x.drawImage(img,0,0);const a=document.createElement('a');a.href=cv.toDataURL();a.download=`sheet-${i+1}.png`;a.click()};img.src='data:image/svg+xml;charset=utf-8,'+encodeURIComponent(new XMLSerializer().serializeToString(c))})}];
+acts.csv=['تصدير CSV',()=>{if(!window.XLSX)return ask('مكتبة Excel غير محملة.');for(const t of['parts','stock']){const a=document.createElement('a'),x=XLSX.utils.aoa_to_sheet([colsOf(t).map(c=>c[1]),...S[t].map(r=>colsOf(t).map(([c])=>r[c]??''))]);a.href=URL.createObjectURL(new Blob(['\ufeff'+XLSX.utils.sheet_to_csv(x)],{type:'text/csv;charset=utf-8'}));a.download=t+'.csv';a.click()}}];
+$('#nav').insertAdjacentHTML('afterbegin',['proj','tpl','csv','lbl','png'].map(k=>`<button data-a="${k}">${acts[k][0]}</button>`).join(''));
+</script>
+<script>if('serviceWorker'in navigator&&location.protocol.startsWith('http'))navigator.serviceWorker.register('sw.js')</script></body></html>
